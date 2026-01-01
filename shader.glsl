@@ -1,6 +1,10 @@
 // HappyNewYear2026 文字乱舞シェーダー
 // ShaderToy用フラグメントシェーダー（5x5ピクセルボックス表現）
 
+// デバッグモード: -1 = 全モード, 0-4 = 特定モードのみ
+// 0: 乱舞, 1: スライド, 2: トンネル, 3: タイプライター, 4: Ray Marching
+#define DEBUG_MODE -1
+
 // 5x5ピクセルボックスで文字を描画
 float drawChar5x5(int charIdx, vec2 uv) {
     // uvを5x5グリッド座標に変換（0.0-1.0の範囲を5x5グリッドにマッピング）
@@ -163,6 +167,13 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     float modeProgress = 0.0; // 現在のモード内での進行度（0.0-1.0）
     float transitionProgress = 1.0; // 切り替わり補間（0.0-1.0）
     
+    #if DEBUG_MODE >= 0
+        // デバッグモード: 特定のモードのみを強制表示
+        currentMode = DEBUG_MODE;
+        modeProgress = mod(iTime, modeDuration) / modeDuration;
+        transitionProgress = 0.0;
+    #else
+        // 通常モード: 全モードを順番に切り替え
     if (cycleTime < modeDuration) {
         // モード0: 乱舞（0 - modeDuration）
         currentMode = 0;
@@ -201,21 +212,40 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
         currentMode = 3;
         modeProgress = (cycleTime - segmentDuration * 3.0) / modeDuration;
         transitionProgress = 0.0;
-    } else {
-        // 切り替わり3→0: タイプライター→乱舞
-        currentMode = 0;
+    } else if (cycleTime < segmentDuration * 4.0) {
+        // 切り替わり3→4: タイプライター→Ray Marching
+        currentMode = 4;
         float t = (cycleTime - (segmentDuration * 3.0 + modeDuration)) / transitionDuration;
-        transitionProgress = 1.0 - smoothstep(0.0, 1.0, t); // 1.0→0.0（タイプライター→乱舞）
+        transitionProgress = 1.0 - smoothstep(0.0, 1.0, t); // 1.0→0.0（タイプライター→Ray Marching）
+        modeProgress = 0.0;
+    } else if (cycleTime < segmentDuration * 4.0 + modeDuration) {
+        // モード4: Ray Marching Repetition
+        currentMode = 4;
+        modeProgress = (cycleTime - segmentDuration * 4.0) / modeDuration;
+        transitionProgress = 0.0;
+    } else {
+        // 切り替わり4→0: Ray Marching→乱舞
+        currentMode = 0;
+        float t = (cycleTime - (segmentDuration * 4.0 + modeDuration)) / transitionDuration;
+        transitionProgress = 1.0 - smoothstep(0.0, 1.0, t); // 1.0→0.0（Ray Marching→乱舞）
         modeProgress = 1.0;
     }
+    #endif
     
     float slideModeTime = (currentMode == 1) ? modeProgress * modeDuration : 0.0;
     float tunnelModeTime = (currentMode == 2) ? modeProgress * modeDuration : 0.0;
     float typewriterModeTime = (currentMode == 3) ? modeProgress * modeDuration : 0.0;
+    float rayMarchModeTime = (currentMode == 4) ? modeProgress * modeDuration : 0.0;
     
     // 各文字を描画
     for (int i = 0; i < 16; i++) {
         if (i >= numChars) break;
+        
+        // モード4の場合、上下に2つずつ複製して描画
+        int copyCount = (currentMode == 4) ? 5 : 1; // 5回描画（上2, 中央1, 下2）
+        float yOffsets[5] = float[5](0.4, 0.2, 0.0, -0.2, -0.4);
+        
+        for (int copy = 0; copy < copyCount; copy++) {
         
         float idx = float(i);
         float t = iTime;
@@ -276,6 +306,9 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
                     slideAlpha = 0.0;
                 }
                 
+                // 横一列に配置（左から右へ）
+                float baseX = (idx - float(numChars - 1) * 0.5) * baseSpacing * 1.2;
+                
                 // 右から左への移動
                 float progress = clamp((localTime - inDuration * 0.3) / 
                                       (holdDuration + outDuration * 0.7), 0.0, 1.0);
@@ -284,10 +317,8 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
                 // 縦方向のサイン波による揺れ
                 float waveY = sin(iTime * 2.5 + idx * 0.6) * 0.5;
                 
-                // 垂直方向の配置（中央揃え、縦一列に）
-                float baseY = (idx - float(numChars - 1) * 0.5) * baseSpacing * 1.3;
-                
-                slidePos = vec2(slideX, baseY + waveY);
+                // 横一列に配置（X位置はbaseX、Y位置は揺れのみ）
+                slidePos = vec2(baseX + slideX, waveY);
                 slideRotation = sin(iTime * 1.8 + idx * 0.4) * 0.15;
                 slideScale = 0.95 + sin(iTime * 3.5 + idx) * 0.05;
             }
@@ -296,7 +327,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
         // モード3: トンネル効果（奥から手前へ順に出現）
         vec2 tunnelPos = vec2(0.0);
         float tunnelRotation = 0.0;
-        float tunnelScale = 0.5;
+        float tunnelScale = 0.25;
         float tunnelAlpha = 1.0;
         {
             if (tunnelModeTime <= 0.0 || tunnelModeTime > modeDuration) {
@@ -333,17 +364,19 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
                 float zScale = mix(0.2, 1.5, zProgress);
                 tunnelScale = zScale;
                 
-                // 中心から外側へ放射状に移動（奥から手前へ）
-                float angle = (idx / float(numChars)) * 6.28318; // 360度を16等分
-                float radius = mix(0.0, 1.2, zProgress); // 奥から手前へ広がる
-                tunnelPos = vec2(cos(angle), sin(angle)) * radius;
+                // 横一列に配置（左から右へ）
+                float baseX = (idx - float(numChars - 1) * 0.5) * baseSpacing * 1.2;
                 
-                // 回転効果（奥から手前へ回転が増加）
-                tunnelRotation = zProgress * 6.28318 * 0.01 + iTime * 0.5;
+                // 奥から手前への移動（Z軸方向）
+                float zOffset = mix(-1.5, 0.5, zProgress);
                 
-                // 少しの揺れを追加
-                tunnelPos += vec2(sin(iTime * 2.0 + idx) * 0.1, 
-                                 cos(iTime * 2.3 + idx * 0.7) * 0.1) * zProgress;
+                // サイン波による縦方向の揺れ
+                float waveY = sin(iTime * 2.5 + idx * 0.6) * 0.4 * zProgress;
+                
+                tunnelPos = vec2(baseX, waveY + zOffset * 0.3);
+                
+                // 回転効果（軽い回転）
+                tunnelRotation = sin(iTime * 1.5 + idx * 0.3) * 0.2;
             }
         }
         
@@ -397,7 +430,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
             }
         }
         
-        // モード4: Ray Marching Repetition（3D空間に格子状に配置）
+        // モード4: 単純表示モード（横一列に配置、上下に複製）
         vec2 rayMarchPos = vec2(0.0);
         float rayMarchRotation = 0.0;
         float rayMarchScale = 1.0;
@@ -406,81 +439,15 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
             if (rayMarchModeTime <= 0.0 || rayMarchModeTime > modeDuration) {
                 rayMarchAlpha = 0.0;
             } else {
-                // 3D空間の格子サイズ
-                float cellSize = 0.4;
+                // 横一列に配置（中央揃え）
+                float baseX = 3.0 + (idx - float(numChars - 1) * 0.5) * baseSpacing * 1.2;
+                // 上下に2つずつ複製（Yオフセットを適用）
+                float yOffset = (currentMode == 4) ? yOffsets[copy] : 0.0;
                 
-                // カメラ設定（回転する視点）
-                float cameraAngle = rayMarchModeTime * 0.3;
-                vec3 cameraPos = vec3(cos(cameraAngle) * 2.0, sin(cameraAngle * 0.7) * 1.5, sin(cameraAngle) * 2.0 + 2.0);
-                vec3 lookAt = vec3(0.0, 0.0, 0.0);
-                
-                // レイの方向（簡易的な投影）
-                vec3 forward = normalize(lookAt - cameraPos);
-                vec3 right = normalize(cross(forward, vec3(0.0, 1.0, 0.0)));
-                vec3 up = cross(right, forward);
-                
-                // 画面座標から3Dレイの方向を計算
-                vec3 rayDir = normalize(forward + uv.x * right * 1.5 + uv.y * up * 1.5);
-                vec3 rayPos = cameraPos;
-                
-                // Ray marching（最大50ステップ）
-                float minDist = 1000.0;
-                vec3 closestCell = vec3(0.0);
-                float closestCharIdx = 0.0;
-                
-                for (int step = 0; step < 50; step++) {
-                    // 現在位置を格子空間にマッピング（repetition）
-                    vec3 cellCoord = floor(rayPos / cellSize);
-                    vec3 localPos = mod(rayPos, cellSize) - cellSize * 0.5;
-                    
-                    // このセル内の文字インデックスを決定
-                    int cellX = int(mod(cellCoord.x + 10.0, 4.0));
-                    int cellY = int(mod(cellCoord.y + 10.0, 4.0));
-                    int cellZ = int(mod(cellCoord.z + 10.0, 4.0));
-                    int cellCharIdx = int(mod(float(cellX + cellY * 4 + cellZ * 16), 16.0));
-                    
-                    // 文字の中心までの距離（SDF的なアプローチ）
-                    float distToChar = length(localPos);
-                    float charRadius = 0.15;
-                    
-                    if (distToChar < charRadius && distToChar < minDist) {
-                        minDist = distToChar;
-                        closestCell = cellCoord;
-                        closestCharIdx = float(cellCharIdx);
-                    }
-                    
-                    // 次のステップへ進む
-                    rayPos += rayDir * 0.05;
-                }
-                
-                // 最も近い文字が現在の文字インデックスと一致するか確認
-                if (minDist < 0.15 && abs(closestCharIdx - idx) < 0.5) {
-                    // 3D位置を2Dに投影
-                    vec3 worldPos = closestCell * cellSize;
-                    vec3 toChar = worldPos - cameraPos;
-                    float depth = dot(toChar, forward);
-                    
-                    if (depth > 0.1) {
-                        // 投影
-                        vec2 projPos = vec2(dot(toChar, right), dot(toChar, up)) / depth * 0.5;
-                        
-                        // スケール（距離に応じて）
-                        float distScale = 1.0 / (1.0 + depth * 0.3);
-                        rayMarchScale = distScale * 0.8;
-                        
-                        rayMarchPos = projPos;
-                        
-                        // 回転（3D空間での向き）
-                        rayMarchRotation = atan(worldPos.x, worldPos.z) + rayMarchModeTime * 0.2;
-                        
-                        // 透明度（距離に応じて）
-                        rayMarchAlpha = smoothstep(3.0, 0.5, depth) * smoothstep(0.1, 0.3, minDist);
-                    } else {
-                        rayMarchAlpha = 0.0;
-                    }
-                } else {
-                    rayMarchAlpha = 0.0;
-                }
+                rayMarchPos = vec2(baseX - rayMarchModeTime * 0.5, yOffset);
+                rayMarchAlpha = 1.0;
+                // 軽い回転効果
+                rayMarchRotation = sin(rayMarchModeTime * 2.0 + idx) * 0.05;
             }
         }
         
@@ -491,7 +458,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
         float scale;
         float modeAlpha;
         
-        if (currentMode == 0 && transitionProgress < 1.0) {
+        if (currentMode == 0 && transitionProgress < 1.0 && transitionProgress > 0.0) {
             // Ray Marching→乱舞への切り替え（transitionProgress: 1.0→0.0）
             float t = 1.0 - transitionProgress; // 0.0→1.0（Ray Marching→乱舞）
             charPos = mix(rayMarchPos, chaosPos, t);
@@ -524,13 +491,6 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
             rotation = mix(slideRotation, tunnelRotation, t);
             scale = mix(slideScale, tunnelScale, t);
             modeAlpha = mix(slideAlpha, tunnelAlpha, t);
-        } else if (currentMode == 2 && transitionProgress > 0.0) {
-            // スライド→トンネルへの切り替え（transitionProgress: 1.0→0.0）
-            float t = 1.0 - transitionProgress; // 0.0→1.0（スライド→トンネル）
-            charPos = mix(slidePos, tunnelPos, t);
-            rotation = mix(slideRotation, tunnelRotation, t);
-            scale = mix(slideScale, tunnelScale, t);
-            modeAlpha = mix(slideAlpha, tunnelAlpha, t);
         } else if (currentMode == 2) {
             // トンネルモード（純粋）
             charPos = tunnelPos;
@@ -544,13 +504,6 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
             rotation = mix(tunnelRotation, typewriterRotation, t);
             scale = mix(tunnelScale, typewriterScale, t);
             modeAlpha = mix(tunnelAlpha, typewriterAlpha, t);
-        } else if (currentMode == 3 && transitionProgress > 0.0) {
-            // タイプライター→Ray Marchingへの切り替え（transitionProgress: 1.0→0.0）
-            float t = 1.0 - transitionProgress; // 0.0→1.0（タイプライター→Ray Marching）
-            charPos = mix(typewriterPos, rayMarchPos, t);
-            rotation = mix(typewriterRotation, rayMarchRotation, t);
-            scale = mix(typewriterScale, rayMarchScale, t);
-            modeAlpha = mix(typewriterAlpha, rayMarchAlpha, t);
         } else if (currentMode == 3) {
             // タイプライターモード（純粋）
             charPos = typewriterPos;
@@ -612,6 +565,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
         // ブレンディング
         col = mix(col, charCol, charAlpha * 0.95);
         col += charCol * glow;
+        } // copy ループ終了
     }
     
     // トーンマッピング
