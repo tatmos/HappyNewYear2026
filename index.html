@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>HappyNewYear2026 - ShaderToy</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background: #000;
+        }
+        canvas {
+            display: block;
+            width: 100vw;
+            height: 100vh;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="canvas"></canvas>
+    <script>
+        const canvas = document.getElementById('canvas');
+        const gl = canvas.getContext('webgl') || canvas.getContext('experimental-webgl');
+        
+        if (!gl) {
+            alert('WebGL not supported');
+        }
+        
+        // キャンバスサイズを設定
+        function resizeCanvas() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            gl.viewport(0, 0, canvas.width, canvas.height);
+        }
+        resizeCanvas();
+        window.addEventListener('resize', resizeCanvas);
+        
+        // シェーダーソースを読み込み（実際にはシェーダーコードをここに配置）
+        // このHTMLファイルは参考用です。実際にはShaderToyのウェブサイトで直接使用してください
+        document.body.innerHTML = '<div style="color: white; padding: 20px; font-family: monospace;">' +
+            '<h1>HappyNewYear2026 Shader</h1>' +
+            '<p>このシェーダーを使用するには：</p>' +
+            '<ol>' +
+            '<li><a href="https://www.shadertoy.com" target="_blank">ShaderToy</a>にアクセス</li>' +
+            '<li>「New」をクリックして新しいシェーダーを作成</li>' +
+            '<li>shader.glsl の内容をコピーして貼り付け</li>' +
+            '<li>「Compile」をクリックして実行</li>' +
+            '</ol>' +
+            '</div>';
+    </script>
+</body>
+</html>
+
